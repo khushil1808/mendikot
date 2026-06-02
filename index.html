@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mendikot Multiplayer</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <section id="roomGate" class="room-gate" aria-label="Room setup">
+      <div class="gate-card">
+        <div class="brand-lockup gate-brand">
+          <div class="brand-mark" aria-hidden="true">10</div>
+          <div>
+            <h1>Mendikot</h1>
+            <p>Four-player rooms</p>
+          </div>
+        </div>
+
+        <label class="field-label" for="playerName">Name</label>
+        <input id="playerName" class="text-input" maxlength="18" autocomplete="nickname" placeholder="Your name" />
+
+        <fieldset class="mode-field">
+          <legend>Game mode</legend>
+          <label class="mode-option">
+            <input type="radio" name="gameMode" value="cut" checked />
+            <span>Cut mode</span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="gameMode" value="hide" />
+            <span>Hide mode</span>
+          </label>
+        </fieldset>
+
+        <button id="createRoomBtn" class="primary-action wide" type="button">Create room</button>
+
+        <div class="join-row">
+          <input id="joinCodeInput" class="text-input code-input" maxlength="5" autocomplete="off" placeholder="CODE" />
+          <button id="joinRoomBtn" class="primary-action ghost" type="button">Join</button>
+        </div>
+
+        <p id="gateMessage" class="status-copy" role="status"></p>
+      </div>
+    </section>
+
+    <main id="gameShell" class="app-shell" hidden>
+      <header class="top-bar">
+        <div class="brand-lockup">
+          <div class="brand-mark" aria-hidden="true">10</div>
+          <div>
+            <h1>Mendikot</h1>
+            <p id="roundMeta">Waiting for room</p>
+          </div>
+        </div>
+
+        <section class="score-strip" aria-label="Match score">
+          <div class="score-team team-you">
+            <span id="team0Name">Team A</span>
+            <strong id="team0Score">0</strong>
+          </div>
+          <div class="score-team team-them">
+            <span id="team1Name">Team B</span>
+            <strong id="team1Score">0</strong>
+          </div>
+        </section>
+
+        <div class="top-actions">
+          <button id="copyCodeBtn" class="icon-button secondary" type="button" aria-label="Copy join code" title="Copy join code">
+            <span aria-hidden="true">#</span>
+            <span id="roomCodeLabel">Room</span>
+          </button>
+          <button id="dealBtn" class="icon-button" type="button" aria-label="Shuffle and deal" title="Shuffle and deal" disabled>
+            <span aria-hidden="true">↻</span>
+            <span>Deal</span>
+          </button>
+        </div>
+      </header>
+
+      <section class="play-layout" aria-label="Mendikot table">
+        <aside class="round-panel">
+          <div class="panel-block">
+            <span class="panel-label">Trump</span>
+            <strong id="trumpLabel">Not set</strong>
+          </div>
+          <div class="panel-grid">
+            <div>
+              <span class="panel-label">Team A 10s</span>
+              <strong id="team0Tens">0</strong>
+            </div>
+            <div>
+              <span class="panel-label">Team B 10s</span>
+              <strong id="team1Tens">0</strong>
+            </div>
+          </div>
+          <div class="panel-grid">
+            <div>
+              <span class="panel-label">Team A tricks</span>
+              <strong id="team0Tricks">0</strong>
+            </div>
+            <div>
+              <span class="panel-label">Team B tricks</span>
+              <strong id="team1Tricks">0</strong>
+            </div>
+          </div>
+          <ol id="eventLog" class="event-log" aria-label="Round log"></ol>
+        </aside>
+
+        <div class="table-wrap">
+          <div class="player-seat north" id="seat-north"></div>
+          <div class="player-seat east" id="seat-east"></div>
+          <div class="player-seat west" id="seat-west"></div>
+
+          <section class="felt-table" aria-label="Current trick">
+            <div class="table-ring" aria-hidden="true"></div>
+            <div class="trick-grid">
+              <div class="trick-slot trick-north" id="trick-north"></div>
+              <div class="trick-slot trick-east" id="trick-east"></div>
+              <div class="trick-slot trick-south" id="trick-south"></div>
+              <div class="trick-slot trick-west" id="trick-west"></div>
+            </div>
+            <div id="turnBanner" class="turn-banner">Waiting</div>
+          </section>
+
+          <div class="player-seat south active-human" id="seat-south"></div>
+        </div>
+      </section>
+
+      <section class="hand-dock" aria-label="Your hand">
+        <div class="hand-heading">
+          <div>
+            <span class="panel-label">Your hand</span>
+            <strong id="handHint">Waiting for players</strong>
+          </div>
+          <div id="legalCount" class="legal-pill">0 legal</div>
+        </div>
+        <div id="humanHand" class="human-hand"></div>
+        <div id="roomControls" class="room-controls">
+          <button id="startRoomBtn" class="primary-action" type="button" disabled>Start room</button>
+          <p id="dockMessage" class="status-copy" role="status"></p>
+        </div>
+      </section>
+    </main>
+
+    <div id="resultModal" class="modal-backdrop" hidden>
+      <section class="result-modal" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
+        <span id="resultBadge" class="result-badge">Hand over</span>
+        <h2 id="resultTitle">Hand complete</h2>
+        <p id="resultCopy"></p>
+        <div class="result-stats">
+          <div>
+            <span class="panel-label">Team A 10s</span>
+            <strong id="modalTeam0Tens">0</strong>
+          </div>
+          <div>
+            <span class="panel-label">Team B 10s</span>
+            <strong id="modalTeam1Tens">0</strong>
+          </div>
+          <div>
+            <span class="panel-label">Score</span>
+            <strong id="modalScore">0-0</strong>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button id="nextDealBtn" class="primary-action" type="button">Shuffle and deal</button>
+          <button id="closeModalBtn" class="primary-action ghost" type="button">Close</button>
+        </div>
+      </section>
+    </div>
+
+    <script src="script.js"></script>
+  </body>
+</html>
