@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 
 const ROOM_TTL_SECONDS = 60 * 60 * 24;
+const TRICK_REVIEW_MS = 3000;
 const WINNING_SCORE = 5;
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -96,6 +97,16 @@ async function saveRoom(room) {
   memoryRooms.set(key, room);
 }
 
+async function deleteRoom(code) {
+  const key = roomKey(code);
+  if (hasKv()) {
+    await redisCommand(["DEL", key]);
+    return;
+  }
+
+  memoryRooms.delete(key);
+}
+
 function roomKey(code) {
   return `mendikot:room:${code}`;
 }
@@ -175,6 +186,7 @@ function logEvent(room, message) {
 function emptyRoundState(room) {
   room.hands = [[], [], [], []];
   room.trick = [];
+  room.trickCompleteAt = null;
   room.trumpSuit = null;
   room.trumpRevealed = false;
   room.trumpCutter = null;
@@ -269,12 +281,30 @@ function resolveTrick(room) {
   logEvent(room, `${playerName(room, winner.seat)} took the trick${tensWon ? ` with ${tensWon} ten${tensWon > 1 ? "s" : ""}` : ""}.`);
 
   room.trick = [];
+  room.trickCompleteAt = null;
   room.leader = winner.seat;
   room.currentTurn = winner.seat;
 
   if (room.hands.every((hand) => hand.length === 0)) {
     finishHand(room);
+  } else {
+    room.phase = "playing";
   }
+}
+
+function advancePendingTrick(room) {
+  if (room.phase !== "trickReview" || !room.trickCompleteAt) return false;
+  if (Date.now() - room.trickCompleteAt < TRICK_REVIEW_MS) return false;
+
+  resolveTrick(room);
+  return true;
+}
+
+async function refreshRoom(room) {
+  if (advancePendingTrick(room)) {
+    await saveRoom(room);
+  }
+  return room;
 }
 
 function decideHandWinner(room) {
@@ -333,6 +363,7 @@ function publicRoom(room, playerId) {
     handCounts: room.hands.map((hand) => hand.length),
     myHand: seat === null ? [] : sortHand(room.hands[seat] || []),
     trick: room.trick,
+    trickReviewEndsAt: room.trickCompleteAt ? room.trickCompleteAt + TRICK_REVIEW_MS : null,
     dealer: room.dealer,
     hider: room.hider,
     leader: room.leader,
@@ -379,6 +410,7 @@ async function createRoom(body) {
     teamTricks: [0, 0],
     hands: [[], [], [], []],
     trick: [],
+    trickCompleteAt: null,
     trumpSuit: null,
     trumpRevealed: false,
     trumpCutter: null,
@@ -400,6 +432,7 @@ async function joinRoom(body) {
   const code = String(body.code || "").trim().toUpperCase();
   const room = await getRoom(code);
   if (!room) throw new Error("Room not found.");
+  await refreshRoom(room);
   if (room.phase !== "lobby") throw new Error("That room has already started.");
 
   const existing = body.playerId ? playerForId(room, body.playerId) : null;
@@ -422,6 +455,7 @@ async function joinRoom(body) {
 async function getPublicRoom(body) {
   const room = await getRoom(String(body.code || "").trim().toUpperCase());
   if (!room) throw new Error("Room not found.");
+  await refreshRoom(room);
   if (!playerForId(room, body.playerId)) throw new Error("You are not seated in this room.");
   return { room: publicRoom(room, body.playerId) };
 }
@@ -429,6 +463,7 @@ async function getPublicRoom(body) {
 async function startRoom(body) {
   const room = await getRoom(String(body.code || "").trim().toUpperCase());
   if (!room) throw new Error("Room not found.");
+  await refreshRoom(room);
   if (room.ownerId !== body.playerId) throw new Error("Only the room creator can start.");
   if (room.phase !== "lobby") throw new Error("Room already started.");
   if (room.players.length !== 4) throw new Error("Four players are required.");
@@ -441,6 +476,7 @@ async function startRoom(body) {
 async function hideTrump(body) {
   const room = await getRoom(String(body.code || "").trim().toUpperCase());
   if (!room) throw new Error("Room not found.");
+  await refreshRoom(room);
   const player = playerForId(room, body.playerId);
   if (!player) throw new Error("You are not seated in this room.");
   if (room.phase !== "hiding" || room.currentTurn !== player.seat) throw new Error("It is not your hide.");
@@ -462,6 +498,7 @@ async function hideTrump(body) {
 async function playCard(body) {
   const room = await getRoom(String(body.code || "").trim().toUpperCase());
   if (!room) throw new Error("Room not found.");
+  await refreshRoom(room);
   const player = playerForId(room, body.playerId);
   if (!player) throw new Error("You are not seated in this room.");
   if (room.phase !== "playing" || room.currentTurn !== player.seat) throw new Error("It is not your turn.");
@@ -495,7 +532,9 @@ async function playCard(body) {
   logEvent(room, `${player.name} played ${card.label}${card.symbol}.`);
 
   if (room.trick.length === 4) {
-    resolveTrick(room);
+    room.phase = "trickReview";
+    room.currentTurn = null;
+    room.trickCompleteAt = Date.now();
   } else {
     room.currentTurn = clockwiseNext(player.seat);
   }
@@ -507,6 +546,7 @@ async function playCard(body) {
 async function nextDeal(body) {
   const room = await getRoom(String(body.code || "").trim().toUpperCase());
   if (!room) throw new Error("Room not found.");
+  await refreshRoom(room);
   const player = playerForId(room, body.playerId);
   if (!player) throw new Error("You are not seated in this room.");
   if (!["handOver", "matchOver"].includes(room.phase)) throw new Error("The hand is not over yet.");
@@ -520,6 +560,33 @@ async function nextDeal(body) {
   startHand(room, room.dealer);
   await saveRoom(room);
   return { room: publicRoom(room, body.playerId) };
+}
+
+async function leaveRoom(body) {
+  const code = String(body.code || "").trim().toUpperCase();
+  const room = await getRoom(code);
+  if (!room) return { closed: true };
+
+  await refreshRoom(room);
+  const player = playerForId(room, body.playerId);
+  if (!player) return { closed: true };
+
+  const shouldClose = room.ownerId === body.playerId || room.phase !== "lobby";
+  if (shouldClose) {
+    await deleteRoom(code);
+    return { closed: true };
+  }
+
+  room.players = room.players.filter((entry) => entry.id !== body.playerId);
+  logEvent(room, `${player.name} left.`);
+
+  if (room.players.length === 0) {
+    await deleteRoom(code);
+    return { closed: true };
+  }
+
+  await saveRoom(room);
+  return { closed: false };
 }
 
 module.exports = async function handler(req, res) {
@@ -545,6 +612,7 @@ module.exports = async function handler(req, res) {
     else if (action === "hideTrump") payload = await hideTrump(body);
     else if (action === "playCard") payload = await playCard(body);
     else if (action === "nextDeal") payload = await nextDeal(body);
+    else if (action === "leave") payload = await leaveRoom(body);
     else return send(res, 400, { error: "Unknown action." });
 
     return send(res, 200, payload);

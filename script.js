@@ -37,6 +37,8 @@ const dom = {
   copyCodeBtn: document.querySelector("#copyCodeBtn"),
   roomCodeLabel: document.querySelector("#roomCodeLabel"),
   dealBtn: document.querySelector("#dealBtn"),
+  leaveRoomBtn: document.querySelector("#leaveRoomBtn"),
+  leaveRoomLabel: document.querySelector("#leaveRoomLabel"),
   trumpLabel: document.querySelector("#trumpLabel"),
   team0Tens: document.querySelector("#team0Tens"),
   team1Tens: document.querySelector("#team1Tens"),
@@ -132,6 +134,24 @@ function setDockMessage(message) {
   dom.dockMessage.textContent = message || "";
 }
 
+function resetToGate(message = "") {
+  window.clearInterval(client.pollTimer);
+  client.code = null;
+  client.playerId = null;
+  client.room = null;
+  client.busy = false;
+  client.pollTimer = null;
+  client.dismissedRevision = null;
+  localStorage.removeItem("mendikotSession");
+  history.replaceState(null, "", window.location.pathname);
+  render();
+  setGateMessage(message);
+}
+
+function isSessionError(error) {
+  return ["Room not found.", "You are not seated in this room."].includes(error.message);
+}
+
 async function api(action, payload = {}) {
   const response = await fetch("/api/room", {
     method: "POST",
@@ -151,6 +171,7 @@ function setBusy(isBusy) {
   dom.joinRoomBtn.disabled = isBusy;
   dom.startRoomBtn.disabled = isBusy || !client.room?.canStart;
   dom.dealBtn.disabled = isBusy || !client.room?.canDeal;
+  dom.leaveRoomBtn.disabled = isBusy || !client.room;
   dom.nextDealBtn.disabled = isBusy || !client.room?.canDeal;
 }
 
@@ -167,6 +188,11 @@ async function loadRoom(options = {}) {
     client.room = data.room;
     render();
   } catch (error) {
+    if (isSessionError(error)) {
+      resetToGate("Room closed.");
+      return;
+    }
+
     if (!options.quiet) setGateMessage(error.message);
   }
 }
@@ -279,6 +305,30 @@ async function dealNextHand() {
   }
 }
 
+async function leaveRoom() {
+  if (!client.room) {
+    resetToGate();
+    return;
+  }
+
+  const closesRoom = client.room.isOwner || client.room.phase !== "lobby";
+  const message = closesRoom
+    ? "Close this room for everyone?"
+    : "Leave this room?";
+  if (!window.confirm(message)) return;
+
+  setBusy(true);
+  setDockMessage("");
+
+  try {
+    await api("leave");
+    resetToGate(closesRoom ? "Room closed." : "You left the room.");
+  } catch (error) {
+    setDockMessage(error.message);
+    setBusy(false);
+  }
+}
+
 function legalCards() {
   const room = client.room;
   const hand = room?.myHand || [];
@@ -336,6 +386,10 @@ function renderTopBar() {
   dom.copyCodeBtn.title = `Copy ${room.code}`;
   dom.dealBtn.hidden = !["handOver", "matchOver"].includes(room.phase);
   dom.dealBtn.disabled = client.busy || !room.canDeal;
+  const closesRoom = room.isOwner || room.phase !== "lobby";
+  dom.leaveRoomLabel.textContent = closesRoom ? "Close" : "Leave";
+  dom.leaveRoomBtn.title = closesRoom ? "Close room" : "Leave room";
+  dom.leaveRoomBtn.setAttribute("aria-label", closesRoom ? "Close room" : "Leave room");
 
   const phaseLabel = room.phase === "lobby" ? `${room.players.length}/4 players` : `Round ${room.round}`;
   dom.roundMeta.textContent = `${phaseLabel} · ${getModeLabel(room.mode)} · Clockwise`;
@@ -459,6 +513,7 @@ function renderHand() {
 function getPassiveHandHint(room) {
   if (room.phase === "lobby") return "Waiting for 4 players";
   if (room.phase === "hiding") return `${playerName(room.hider)} hides trump`;
+  if (room.phase === "trickReview") return "Reviewing trick";
   if (room.phase === "handOver") return `${playerName(room.dealer)} shuffles next`;
   if (room.phase === "matchOver") return "Match complete";
   return `${currentName()} is playing`;
@@ -503,6 +558,13 @@ function renderBanner() {
 
   if (room.phase === "hiding") {
     dom.turnBanner.textContent = room.canHide ? "Hide trump" : `${playerName(room.hider)} hides trump`;
+    return;
+  }
+
+  if (room.phase === "trickReview") {
+    const remainingMs = Math.max(0, (room.trickReviewEndsAt || Date.now()) - Date.now());
+    const remainingSeconds = Math.ceil(remainingMs / 1000);
+    dom.turnBanner.textContent = `Reviewing trick${remainingSeconds ? ` · ${remainingSeconds}s` : ""}`;
     return;
   }
 
@@ -568,6 +630,7 @@ dom.createRoomBtn.addEventListener("click", createRoom);
 dom.joinRoomBtn.addEventListener("click", joinRoom);
 dom.startRoomBtn.addEventListener("click", startRoom);
 dom.dealBtn.addEventListener("click", dealNextHand);
+dom.leaveRoomBtn.addEventListener("click", leaveRoom);
 dom.nextDealBtn.addEventListener("click", dealNextHand);
 dom.closeModalBtn.addEventListener("click", () => {
   client.dismissedRevision = client.room?.revision;

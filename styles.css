@@ -301,6 +301,12 @@ h1 {
   color: var(--ink);
 }
 
+.icon-button.danger {
+  border-color: rgba(233, 96, 79, 0.46);
+  background: rgba(233, 96, 79, 0.12);
+  color: #ffd6d0;
+}
+
 .icon-button:hover,
 .primary-action:hover {
   transform: translateY(-1px);
